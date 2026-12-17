@@ -1,0 +1,52 @@
+name: Build and cache Nix packages
+
+on:
+  workflow_call:
+    inputs:
+      packages:
+        description: Space-separated package names from the caller's flake
+        type: string
+        default: default
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  cache:
+    if: github.repository_owner == 'mlavrinenko' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+      - uses: cachix/cachix-action@5f2d7c5294214f71b873db4b969586b980625e71 # v17
+        with:
+          name: mlavrinenko
+          skipPush: true
+      - name: Build selected packages
+        shell: bash
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          read -ra names <<< "$PACKAGES"
+          targets=()
+          for name in "${names[@]}"; do
+            [[ $name =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
+            targets+=(".#$name")
+          done
+          (( ${#targets[@]} > 0 ))
+          nix build --no-update-lock-file --no-link --print-out-paths "${targets[@]}" > "$RUNNER_TEMP/outputs"
+      - name: Publish only runtime closures
+        shell: bash
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          if [[ -z "$CACHIX_AUTH_TOKEN" ]]; then
+            echo '::notice::Build succeeded; set CACHIX_AUTH_TOKEN in the caller and rerun to publish.'
+            exit 0
+          fi
+          cachix push mlavrinenko < "$RUNNER_TEMP/outputs"
