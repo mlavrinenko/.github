@@ -93,3 +93,7 @@ The hosted Linux runner checks out the **caller**, reads the public cache, and p
 ## Development
 
 Python 3.12+, Rust and `actionlint` are enough. There are no Python dependencies. Run `python3 -B -m unittest discover -s tests -v`. The [CI workflow](.github/workflows/ci.yml) also lints workflows and tests real CLI, library and workspace fixtures, without registry writes. The actionlint 1.7.12 exception is limited to the two new GitHub job context properties. Protect version tags and publish new versions instead of rewriting existing tags.
+
+## Maintainer tooling
+
+The optional Rust [gh-rust-maintainer](tools/gh-rust-maintainer/README.md) CLI audits caller deployment rules and active workflow filenames. Its `trust` command plans a crates.io binding by default and can create and verify it after the first publication. It works with any GitHub.com owner. Management credentials stay local.

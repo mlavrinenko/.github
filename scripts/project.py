@@ -48,7 +48,7 @@ def plan(metadata, profile, selection='', targets='', tag=None):
     require(set(names) <= members.keys(), 'Unknown package in selection')
     packages = [members[name] for name in names]
     for p in packages:
-        require(p['publish'] is None or 'crates-io' in p['publish'], f"Not publishable: {p['name']}")
+        require(tag is None or p['publish'] is None or 'crates-io' in p['publish'], f"Not publishable: {p['name']}")
         require(re.fullmatch('[A-Za-z0-9_-]+', p['name']), 'Unsupported package name')
         require(p['rust_version'], f"Set rust-version for {p['name']}")
     versions = {p['version'] for p in packages}
