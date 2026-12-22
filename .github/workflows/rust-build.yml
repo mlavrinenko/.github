@@ -1,0 +1,58 @@
+name: Native Rust matrix
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: Validated project JSON from rust-metadata
+        type: string
+        required: true
+      toolchain:
+        type: string
+        required: true
+      archive:
+        type: boolean
+        default: false
+      assets:
+        type: string
+        default: ''
+      smoke:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.project).matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: infra
+          persist-credentials: false
+      - uses: ./infra/actions/rust-toolchain
+        with:
+          version: ${{ inputs.toolchain }}
+      - if: ${{ !inputs.archive }}
+        run: python ../infra/scripts/project.py test
+        working-directory: project
+        env:
+          PROJECT: ${{ inputs.project }}
+      - if: inputs.archive
+        uses: ./infra/actions/rust-package
+        with:
+          project: ${{ inputs.project }}
+          target: ${{ matrix.target }}
+          assets: ${{ inputs.assets }}
+          smoke: ${{ inputs.smoke }}

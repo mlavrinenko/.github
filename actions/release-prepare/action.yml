@@ -1,0 +1,29 @@
+name: Prepare draft release
+description: Verify archive set, upload draft assets and attest build provenance
+inputs:
+  project:
+    description: Validated package plan
+    required: true
+outputs:
+  digest:
+    description: SHA256 of the draft checksum manifest
+    value: ${{ steps.prepare.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        path: dist
+        pattern: rust-release-*
+        merge-multiple: true
+    - id: prepare
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PROJECT: ${{ inputs.project }}
+      run: python "$GITHUB_ACTION_PATH/../../scripts/release.py" prepare
+    - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      if: hashFiles('dist/SHA256SUMS') != ''
+      with:
+        subject-path: dist/*
+        create-storage-record: false

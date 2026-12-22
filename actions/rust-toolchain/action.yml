@@ -1,0 +1,20 @@
+name: Select Rust and Python
+description: Use the same exact compiler for verification, builds and publication
+inputs:
+  version:
+    description: Rust version, major.minor or major.minor.patch
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.13'
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || exit 1
+        if [[ "$VERSION" != *.*.* ]]; then VERSION="$VERSION.0"; fi
+        rustup toolchain install "$VERSION" --profile minimal
+        echo "RUSTUP_TOOLCHAIN=$VERSION" >> "$GITHUB_ENV"

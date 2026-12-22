@@ -1,0 +1,73 @@
+name: Infrastructure CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint workflows
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --location https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o lint.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  lint.tar.gz' | sha256sum --check
+          tar -xzf lint.tar.gz actionlint
+          # 1.7.12 predates the reusable-workflow job context fields.
+          ./actionlint -ignore 'property "workflow_(repository|sha)" is not defined'
+      - run: python3 -B -m unittest discover -s tests -v
+
+  fixtures:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, profile: cli, target: x86_64-unknown-linux-gnu}
+          - {os: windows-2025, profile: cli, target: x86_64-pc-windows-msvc}
+          - {os: ubuntu-24.04, profile: library, target: x86_64-unknown-linux-gnu}
+          - {os: ubuntu-24.04, profile: workspace, target: x86_64-unknown-linux-gnu}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: infra
+          persist-credentials: false
+      - run: cp -R "infra/tests/fixtures/$PROFILE" project
+        shell: bash
+        env:
+          PROFILE: ${{ matrix.profile }}
+      - uses: ./infra/actions/rust-toolchain
+        with:
+          version: '1.99.1'
+      - id: plan
+        uses: ./infra/actions/rust-metadata
+        with:
+          profile: ${{ matrix.profile }}
+          packages: ${{ matrix.profile == 'workspace' && 'fixture-app fixture-core' || '' }}
+          tag: v0.1.0
+          targets: ${{ matrix.target }}
+      - run: python ../infra/scripts/project.py test
+        working-directory: project
+        env:
+          PROJECT: ${{ steps.plan.outputs.project }}
+      - if: matrix.profile == 'cli'
+        uses: ./infra/actions/rust-package
+        with:
+          project: ${{ steps.plan.outputs.project }}
+          target: ${{ matrix.target }}
+          assets: |
+            LICENSE
+            README.md
+            examples
+          smoke: --check

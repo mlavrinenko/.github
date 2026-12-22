@@ -3,6 +3,10 @@ name: Build and cache Nix packages
 on:
   workflow_call:
     inputs:
+      cache:
+        description: Cachix cache to write (defaults to the repository owner)
+        type: string
+        default: ''
       packages:
         description: Space-separated package names from the caller's flake
         type: string
@@ -16,16 +20,20 @@ permissions:
 
 jobs:
   cache:
-    if: github.repository_owner == 'mlavrinenko' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: >-
+      github.event.repository.visibility == 'public' && !github.event.repository.fork &&
+      github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    env:
+      CACHE: ${{ inputs.cache || github.repository_owner }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
       - uses: cachix/cachix-action@5f2d7c5294214f71b873db4b969586b980625e71 # v17
         with:
-          name: mlavrinenko
+          name: ${{ env.CACHE }}
           skipPush: true
       - name: Build selected packages
         shell: bash
@@ -49,4 +57,4 @@ jobs:
             echo '::notice::Build succeeded; set CACHIX_AUTH_TOKEN in the caller and rerun to publish.'
             exit 0
           fi
-          cachix push mlavrinenko < "$RUNNER_TEMP/outputs"
+          cachix push "$CACHE" < "$RUNNER_TEMP/outputs"

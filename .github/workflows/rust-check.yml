@@ -1,0 +1,92 @@
+name: Rust checks
+
+on:
+  workflow_call:
+    inputs:
+      profile:
+        type: string
+        default: cli
+      packages:
+        type: string
+        default: ''
+      targets:
+        type: string
+        default: ''
+      toolchain:
+        type: string
+        default: '1.99.1'
+      nix:
+        description: Run the project's just audit and just check in its Nix shell
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  nix:
+    if: inputs.nix
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
+      - run: nix develop --command just audit
+      - if: github.event_name != 'schedule'
+        run: nix develop --command just check
+
+  package:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    outputs:
+      project: ${{ steps.plan.outputs.project }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: project
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: infra
+          persist-credentials: false
+      - uses: ./infra/actions/rust-toolchain
+        with:
+          version: ${{ inputs.toolchain }}
+      - id: plan
+        uses: ./infra/actions/rust-metadata
+        with:
+          profile: ${{ inputs.profile }}
+          packages: ${{ inputs.packages }}
+          targets: ${{ inputs.targets }}
+
+  msrv:
+    needs: package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: infra
+          persist-credentials: false
+      - uses: ./infra/actions/rust-toolchain
+        with:
+          version: ${{ fromJSON(needs.package.outputs.project).msrv }}
+      - run: python ../infra/scripts/project.py msrv
+        working-directory: project
+        env:
+          PROJECT: ${{ needs.package.outputs.project }}
+
+  native:
+    needs: package
+    uses: ./.github/workflows/rust-build.yml
+    with:
+      project: ${{ needs.package.outputs.project }}
+      toolchain: ${{ inputs.toolchain }}

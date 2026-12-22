@@ -1,0 +1,41 @@
+name: Rust metadata and package verification
+description: Select a version-aligned Cargo release and verify the actual distributable crates
+inputs:
+  profile:
+    description: cli, library or workspace
+    required: true
+  packages:
+    description: Explicit workspace members, space separated
+    default: ''
+  targets:
+    description: Native Rust triples, space separated
+    default: ''
+  tag:
+    description: When set, require v plus the package version
+    default: ''
+outputs:
+  project:
+    description: Validated package plan (JSON)
+    value: ${{ steps.plan.outputs.project }}
+  digests:
+    description: SHA256 of each verified crate (JSON)
+    value: ${{ steps.verify.outputs.digests }}
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      working-directory: project
+      env:
+        PROFILE: ${{ inputs.profile }}
+        PACKAGES: ${{ inputs.packages }}
+        TARGETS: ${{ inputs.targets }}
+        RELEASE_TAG: ${{ inputs.tag }}
+      run: python "$GITHUB_ACTION_PATH/../../scripts/project.py" plan
+    - id: verify
+      shell: bash
+      working-directory: project
+      env:
+        PROJECT: ${{ steps.plan.outputs.project }}
+        CARGO_TARGET_DIR: ${{ runner.temp }}/verify
+      run: python "$GITHUB_ACTION_PATH/../../scripts/project.py" verify

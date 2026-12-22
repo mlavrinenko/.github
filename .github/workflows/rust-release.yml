@@ -1,0 +1,165 @@
+name: Release Rust packages
+
+on:
+  workflow_call:
+    inputs:
+      profile:
+        type: string
+        default: cli
+      packages:
+        type: string
+        default: ''
+      targets:
+        type: string
+        default: ''
+      toolchain:
+        type: string
+        default: '1.99.1'
+      assets:
+        type: string
+        default: |
+          README.md
+          LICENSE
+      smoke:
+        description: Extra smoke test arguments, executed from the extracted archive
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      github.event.repository.visibility == 'public' && !github.event.repository.fork &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      project: ${{ steps.plan.outputs.project }}
+      digests: ${{ steps.plan.outputs.digests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: infra
+          persist-credentials: false
+      - name: Require green default-branch CI at the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 infra/scripts/release.py gate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          persist-credentials: false
+      - uses: ./infra/actions/rust-toolchain
+        with:
+          version: ${{ inputs.toolchain }}
+      - id: plan
+        uses: ./infra/actions/rust-metadata
+        with:
+          profile: ${{ inputs.profile }}
+          packages: ${{ inputs.packages }}
+          targets: ${{ inputs.targets }}
+          tag: ${{ github.ref_name }}
+
+  build:
+    needs: verify
+    if: fromJSON(needs.verify.outputs.project).binary != ''
+    uses: ./.github/workflows/rust-build.yml
+    permissions:
+      contents: read
+    with:
+      project: ${{ needs.verify.outputs.project }}
+      toolchain: ${{ inputs.toolchain }}
+      archive: true
+      assets: ${{ inputs.assets }}
+      smoke: ${{ inputs.smoke }}
+
+  draft:
+    needs: [verify, build]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.prepare.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          persist-credentials: false
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: infra
+          persist-credentials: false
+      - id: prepare
+        uses: ./infra/actions/release-prepare
+        with:
+          project: ${{ needs.verify.outputs.project }}
+
+  crates:
+    needs: [verify, draft]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      (needs.draft.result == 'success' ||
+       (needs.draft.result == 'skipped' && fromJSON(needs.verify.outputs.project).binary == ''))
+    environment: crates-io
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: infra
+          persist-credentials: false
+      - uses: ./infra/actions/rust-toolchain
+        with:
+          version: ${{ inputs.toolchain }}
+      - name: Recheck tag before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+      - uses: ./infra/actions/crates-publish
+        with:
+          project: ${{ needs.verify.outputs.project }}
+          digests: ${{ needs.verify.outputs.digests }}
+          bootstrap-token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  finalize:
+    needs: [verify, draft, crates]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: infra
+          persist-credentials: false
+      - uses: ./infra/actions/release-finalize
+        with:
+          project: ${{ needs.verify.outputs.project }}
+          digest: ${{ needs.draft.outputs.digest }}

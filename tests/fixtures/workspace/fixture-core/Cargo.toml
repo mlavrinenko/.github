@@ -1,0 +1,12 @@
+[package]
+name = "fixture-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Dependency-free core library for the fixture workspace."
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+include = ["/src/", "/tests/", "/README.md", "/LICENSE"]
