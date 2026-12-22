@@ -97,3 +97,11 @@ Python 3.12+, Rust and `actionlint` are enough. There are no Python dependencies
 ## Maintainer tooling
 
 The optional Rust [gh-rust-maintainer](tools/gh-rust-maintainer/README.md) CLI audits caller deployment rules and active workflow filenames. Its `trust` command plans a crates.io binding by default and can create and verify it after the first publication. It works with any GitHub.com owner. Management credentials stay local.
+
+Run without installing (Nix supplies `gh` and `curl`):
+
+```sh
+nix run github:mlavrinenko/.github/v2.0.0 -- audit owner/tool owner/library
+```
+
+In a development flake, pin `github:mlavrinenko/.github/v2.0.0` as `infra` and consume `inputs.infra.packages.${system}.gh-rust-maintainer`. Keep it out of package-only locks. GitHub resolves reusable workflow references before starting a runner, so Nix cannot substitute a flake input for the literal workflow revision.
