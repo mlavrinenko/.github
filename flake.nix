@@ -1,18 +1,29 @@
 {
-  description = "Rust release maintenance tools";
+  description = "GitHub repository and release maintenance";
   inputs.nixpkgs.url = "https://flakehub.com/f/DeterminateSystems/nixpkgs-26.11-chilled/0.1.tar.gz";
 
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs }:
     let
       systems = [
         "x86_64-linux"
         "aarch64-linux"
         "aarch64-darwin"
       ];
-      manifest = (builtins.fromTOML (builtins.readFile ./tools/gh-rust-maintainer/Cargo.toml)).package;
+      tool = ./tools/gh-maintainer;
+      manifest = (builtins.fromTOML (builtins.readFile (tool + "/Cargo.toml"))).package;
     in
     {
+      homeManagerModules.default =
+        { pkgs, lib, ... }:
+        let
+          maintainer = self.packages.${pkgs.stdenv.hostPlatform.system}.gh-maintainer;
+        in
+        {
+          home.packages = [ maintainer ];
+          xdg.dataFile."gh/extensions/gh-mt/gh-mt".source = lib.getExe maintainer;
+        };
+
       packages = nixpkgs.lib.genAttrs systems (
         system:
         let
@@ -25,15 +36,15 @@
               fileset = pkgs.lib.fileset.unions [
                 ./Cargo.toml
                 ./Cargo.lock
-                ./tools/gh-rust-maintainer/Cargo.toml
-                ./tools/gh-rust-maintainer/README.md
-                ./tools/gh-rust-maintainer/src
+                (tool + "/Cargo.toml")
+                (tool + "/README.md")
+                (tool + "/src")
               ];
             };
             cargoLock.lockFile = ./Cargo.lock;
             nativeBuildInputs = [ pkgs.makeWrapper ];
             postInstall = ''
-              wrapProgram "$out/bin/gh-rust-maintainer" --prefix PATH : ${
+              wrapProgram "$out/bin/${manifest.name}" --prefix PATH : ${
                 pkgs.lib.makeBinPath [
                   pkgs.gh
                   pkgs.curl
@@ -45,7 +56,7 @@
         in
         {
           default = maintainer;
-          gh-rust-maintainer = maintainer;
+          ${manifest.name} = maintainer;
         }
       );
     };

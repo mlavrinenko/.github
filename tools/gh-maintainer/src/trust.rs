@@ -1,10 +1,34 @@
-use super::{Report, valid_name};
+use super::{Api, Repository, valid_name};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::io::{self, IsTerminal, Write};
 use std::process::{Command, Stdio};
 
 const CONFIGS: &str = "trusted_publishing/github_configs";
+
+pub(super) struct Report {
+    pub repo: Repository,
+    pub workflows: Vec<String>,
+    pub tags_only: bool,
+}
+
+pub(super) fn tags_only(api: &impl Api) -> Result<bool> {
+    let page = api.get("/environments?per_page=100")?;
+    let environments = page["environments"]
+        .as_array()
+        .context("missing environments")?;
+    if !environments.iter().any(|e| {
+        e["name"] == "crates-io" && e["deployment_branch_policy"]["custom_branch_policies"] == true
+    }) {
+        return Ok(false);
+    }
+    let refs = api.get("/environments/crates-io/deployment-branch-policies?per_page=100")?;
+    let policies = refs["branch_policies"]
+        .as_array()
+        .context("missing deployment policies")?;
+    Ok(refs["total_count"] == 1
+        && matches!(policies.as_slice(), [p] if p["type"] == "tag" && p["name"] == "v*"))
+}
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 struct Binding {
@@ -81,7 +105,12 @@ fn crates<T: serde::de::DeserializeOwned>(
         "--max-time",
         "30",
         "--user-agent",
-        "gh-rust-maintainer (https://github.com/mlavrinenko/.github)",
+        concat!(
+            env!("CARGO_PKG_NAME"),
+            " (",
+            env!("CARGO_PKG_REPOSITORY"),
+            ")"
+        ),
         &format!("https://crates.io/api/v1/{path}"),
     ]);
     if token.is_some() {
@@ -175,6 +204,8 @@ mod tests {
                 full_name: "another-owner/project".into(),
                 private: false,
                 fork: false,
+                archived: false,
+                default_branch: "main".into(),
             },
             tags_only: true,
             workflows: vec!["release.yml".into()],

@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.1.0]
+
+- Rename `gh-rust-maintainer` to `gh-maintainer` and support `gh mt` as a GitHub CLI extension.
+- Audit multiple repositories with `audit --json`; opt into deployment checks with `--crates`.
+- Preview and apply repository protections and CI-gated release tags. Move Trusted Publishing to `crates trust`.
+
 ## [2.0.0]
 
 - Add shared Rust checks, MSRV verification, native archives and tag-gated release workflows for CLI, library and aligned workspace projects.

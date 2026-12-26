@@ -1,10 +1,10 @@
 [package]
-name = "gh-rust-maintainer"
-version = "0.1.0"
+name = "gh-maintainer"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
-description = "Audit Rust release repositories and provision crates.io Trusted Publishing"
+description = "Audit and protect GitHub repositories, tag releases and configure crates.io trust"
 repository = "https://github.com/mlavrinenko/.github"
 
 [dependencies]
@@ -12,3 +12,4 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+semver = "1"
