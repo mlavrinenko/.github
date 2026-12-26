@@ -78,12 +78,18 @@ fn matches(actual: &Value, expected: &Value) -> bool {
 
 pub(super) fn configure(
     api: &impl crate::Api,
-    run_id: u64,
+    run: &crate::github::Run,
     checks: &[String],
     actions_prs: bool,
     apply: bool,
 ) -> Result<()> {
-    let jobs_path = format!("/actions/runs/{run_id}/jobs?per_page=100");
+    // A queued rerun can report a partial job list even when total_count matches.
+    ensure!(
+        run.status == "completed",
+        "wait for all CI jobs before planning protections: {}",
+        run.html_url
+    );
+    let jobs_path = format!("/actions/runs/{}/jobs?per_page=100", run.id);
     let jobs = api.get(&jobs_path).context("read CI run jobs")?;
     let job_list = jobs["jobs"].as_array().context("missing CI jobs")?;
     let total = jobs["total_count"]
@@ -269,12 +275,30 @@ mod tests {
         }
     }
 
+    fn run(status: &str) -> crate::github::Run {
+        serde_json::from_value(json!({
+            "id":42, "status":status, "html_url":"https://github.com/o/r/actions/runs/42",
+            "head_sha":"a".repeat(40), "head_branch":"main", "event":"push"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn incomplete_runs_cannot_supply_required_checks() {
+        let mock = Mock::default();
+        for apply in [false, true] {
+            let err = super::configure(&mock, &run("queued"), &[], false, apply).unwrap_err();
+            assert!(err.to_string().contains("wait for all CI jobs"));
+        }
+        assert_eq!(mock.0.borrow().writes, 0);
+    }
+
     fn configure(mock: &Mock, checks: &[&str], actions_prs: bool, apply: bool) -> Result<()> {
         let checks = checks
             .iter()
             .map(|name| (*name).to_owned())
             .collect::<Vec<_>>();
-        super::configure(mock, 42, &checks, actions_prs, apply)
+        super::configure(mock, &run("completed"), &checks, actions_prs, apply)
     }
 
     #[test]

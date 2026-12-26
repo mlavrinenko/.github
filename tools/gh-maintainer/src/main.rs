@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 use github::{Api, Github, Repository, workflows};
 
@@ -116,12 +116,7 @@ fn main() -> Result<()> {
                 "{}: {} at {}",
                 repo.full_name, repo.default_branch, branch.commit.sha
             );
-            ensure!(
-                !apply || run.status == "completed",
-                "wait for all CI jobs before applying: {}",
-                run.html_url
-            );
-            protect::configure(&api, run.id, &check, actions_prs, apply)
+            protect::configure(&api, &run, &check, actions_prs, apply)
         }
         Task::Release {
             repository,
