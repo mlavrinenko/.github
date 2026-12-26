@@ -1,4 +1,4 @@
-use super::{Api, Repository, valid_name};
+use super::{Api, Repository, policy::CRATES_IO, valid_name};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::io::{self, IsTerminal, Write};
@@ -13,21 +13,7 @@ pub(super) struct Report {
 }
 
 pub(super) fn tags_only(api: &impl Api) -> Result<bool> {
-    let page = api.get("/environments?per_page=100")?;
-    let environments = page["environments"]
-        .as_array()
-        .context("missing environments")?;
-    if !environments.iter().any(|e| {
-        e["name"] == "crates-io" && e["deployment_branch_policy"]["custom_branch_policies"] == true
-    }) {
-        return Ok(false);
-    }
-    let refs = api.get("/environments/crates-io/deployment-branch-policies?per_page=100")?;
-    let policies = refs["branch_policies"]
-        .as_array()
-        .context("missing deployment policies")?;
-    Ok(refs["total_count"] == 1
-        && matches!(policies.as_slice(), [p] if p["type"] == "tag" && p["name"] == "v*"))
+    crate::environment::tags_only(api, CRATES_IO, crate::policy::RUST.tags)
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
@@ -73,7 +59,7 @@ impl Binding {
             repository_owner: owner.into(),
             repository_name: repo.into(),
             workflow_filename: workflow,
-            environment: Some("crates-io".into()),
+            environment: Some(CRATES_IO.into()),
         })
     }
 

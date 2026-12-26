@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.2.0]
+
+- `gh mt protect` now allows direct pushes by default. Use `--require-pr` for the previous PR and CI requirements. Existing rulesets are never removed.
+- Share `--tags` and `--environment` between `protect` and `audit`, with `--preset rust` for `v*` and `crates-io`.
+
 ## [2.1.0]
 
 - Rename `gh-rust-maintainer` to `gh-maintainer` and support `gh mt` as a GitHub CLI extension.

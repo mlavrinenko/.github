@@ -1,10 +1,11 @@
+use crate::{environment, policy::Policy};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const ACTIONS: &str = "/actions/permissions/workflow";
 
-fn rulesets(checks: &[String]) -> Vec<Value> {
+fn rulesets(tags: &str, checks: &[String]) -> Vec<Value> {
     let ruleset = |name: &str, target: &str, reference: &str, rules: Vec<Value>, bypass| {
         json!({
             "name": name,
@@ -15,46 +16,49 @@ fn rulesets(checks: &[String]) -> Vec<Value> {
             "rules": rules,
         })
     };
+    let tag_ref = format!("refs/tags/{tags}");
+    let mut branch = vec![
+        json!({"type":"deletion"}),
+        json!({"type":"non_fast_forward"}),
+    ];
+    let branch_name = if checks.is_empty() {
+        "Default branch safety"
+    } else {
+        branch.extend([
+            json!({"type":"pull_request","parameters":{
+                "required_approving_review_count":0,
+                "require_code_owner_review":false,
+                "dismiss_stale_reviews_on_push":false,
+                "require_last_push_approval":false,
+                "required_review_thread_resolution":true
+            }}),
+            json!({"type":"required_status_checks","parameters":{
+                "strict_required_status_checks_policy":true,
+                "required_status_checks":checks.iter().map(|name| json!({
+                    "context":name,
+                    "integration_id":15368
+                })).collect::<Vec<_>>()
+            }}),
+        ]);
+        "Default branch CI"
+    };
     vec![
         // The admin bypass for creation must never apply to updates or deletions.
         ruleset(
             "Immutable release tags",
             "tag",
-            "refs/tags/v*",
+            &tag_ref,
             vec![json!({"type":"update"}), json!({"type":"deletion"})],
             json!([]),
         ),
         ruleset(
             "Admin release tags",
             "tag",
-            "refs/tags/v*",
+            &tag_ref,
             vec![json!({"type":"creation"})],
             json!([{"actor_type":"RepositoryRole","actor_id":5,"bypass_mode":"always"}]),
         ),
-        ruleset(
-            "Default branch CI",
-            "branch",
-            "~DEFAULT_BRANCH",
-            vec![
-                json!({"type":"deletion"}),
-                json!({"type":"non_fast_forward"}),
-                json!({"type":"pull_request","parameters":{
-                    "required_approving_review_count":0,
-                    "require_code_owner_review":false,
-                    "dismiss_stale_reviews_on_push":false,
-                    "require_last_push_approval":false,
-                    "required_review_thread_resolution":true
-                }}),
-                json!({"type":"required_status_checks","parameters":{
-                    "strict_required_status_checks_policy":true,
-                    "required_status_checks":checks.iter().map(|name| json!({
-                        "context":name,
-                        "integration_id":15368
-                    })).collect::<Vec<_>>()
-                }}),
-            ],
-            json!([]),
-        ),
+        ruleset(branch_name, "branch", "~DEFAULT_BRANCH", branch, json!([])),
     ]
 }
 
@@ -76,13 +80,11 @@ fn matches(actual: &Value, expected: &Value) -> bool {
     }
 }
 
-pub(super) fn configure(
+fn required_checks(
     api: &impl crate::Api,
     run: &crate::github::Run,
     checks: &[String],
-    actions_prs: bool,
-    apply: bool,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     // A queued rerun can report a partial job list even when total_count matches.
     ensure!(
         run.status == "completed",
@@ -114,12 +116,25 @@ pub(super) fn configure(
             "not a job in this CI run: {check}"
         );
     }
-    let selected: Vec<_> = names
+    Ok(names
         .into_iter()
         .filter(|name| checks.is_empty() || checks.iter().any(|c| c == name))
         .map(str::to_owned)
-        .collect();
+        .collect())
+}
 
+pub(super) fn configure(
+    api: &impl crate::Api,
+    policy: Policy<'_>,
+    run: Option<&crate::github::Run>,
+    checks: &[String],
+    actions_prs: bool,
+    apply: bool,
+) -> Result<()> {
+    let selected = match run {
+        Some(run) => required_checks(api, run, checks)?,
+        None => Vec::new(),
+    };
     let listed = api
         .get("/rulesets?per_page=100")
         .context("list repository rulesets")?;
@@ -128,7 +143,10 @@ pub(super) fn configure(
         listed.len() < 100,
         "review repository rulesets manually (100 or more)"
     );
-    let specs = rulesets(&selected);
+    if run.is_none() && listed.iter().any(|r| r["name"] == "Default branch CI") {
+        println!("Existing Default branch CI rules remain in effect; PRs may still be required.");
+    }
+    let specs = rulesets(policy.tags, &selected);
     let mut missing = Vec::new();
     for spec in specs {
         let name = spec["name"].as_str().context("ruleset without name")?;
@@ -168,11 +186,17 @@ pub(super) fn configure(
             );
         }
     }
-    println!("Required Actions checks: {}", selected.join(", "));
+    let deployment = match policy.environment {
+        Some(name) => environment::Plan::new(api, name, policy.tags)?,
+        None => None,
+    };
+    if run.is_some() {
+        println!("Required Actions checks: {}", selected.join(", "));
+    }
     for spec in &missing {
         println!("Create: {}", spec["name"].as_str().unwrap_or("(unnamed)"));
     }
-    if missing.is_empty() && permission.is_none() {
+    if missing.is_empty() && permission.is_none() && deployment.is_none() {
         println!("Already configured; no changes needed.");
         return Ok(());
     }
@@ -197,6 +221,9 @@ pub(super) fn configure(
             .with_context(|| format!("verify ruleset {name}"))?;
         ensure!(matches(&verified, &spec), "verify ruleset: {name}");
     }
+    if let Some(plan) = deployment {
+        plan.apply(api)?;
+    }
     if let Some(permission) = permission {
         api.request("PUT", ACTIONS, Some(&permission))
             .context("enable Actions PR approval")?;
@@ -220,6 +247,9 @@ mod tests {
         writes: usize,
         jobs_total: u64,
         permissions: Value,
+        environment: Option<Value>,
+        policies: Vec<Value>,
+        ignore_policy: bool,
     }
 
     struct Mock(RefCell<State>);
@@ -241,6 +271,15 @@ mod tests {
         fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
             let mut state = self.0.borrow_mut();
             if method == "GET" {
+                if path == "/environments?per_page=100" {
+                    let envs: Vec<_> = state.environment.iter().collect();
+                    return Ok(json!({"total_count":envs.len(), "environments":envs}));
+                }
+                if path == "/environments/crates-io/deployment-branch-policies?per_page=100" {
+                    return Ok(
+                        json!({"total_count":state.policies.len(),"branch_policies":state.policies}),
+                    );
+                }
                 if path.starts_with("/actions/runs/42/jobs") {
                     return Ok(json!({
                         "jobs":[{"name":"Linux"},{"name":"macOS"}],
@@ -260,6 +299,24 @@ mod tests {
             }
             state.writes += 1;
             match (method, path) {
+                ("PUT", "/environments/crates-io") => {
+                    let mut env = body.unwrap().clone();
+                    assert_eq!(
+                        env,
+                        json!({"deployment_branch_policy":{
+                            "protected_branches":false, "custom_branch_policies":true
+                        }})
+                    );
+                    env["name"] = json!("crates-io");
+                    state.environment = Some(env);
+                    Ok(Value::Null)
+                }
+                ("POST", "/environments/crates-io/deployment-branch-policies") => {
+                    if !state.ignore_policy {
+                        state.policies.push(body.unwrap().clone());
+                    }
+                    Ok(Value::Null)
+                }
                 ("POST", "/rulesets") => {
                     let mut created = body.context("missing ruleset body")?.clone();
                     created["id"] = json!(state.rules.len());
@@ -275,6 +332,13 @@ mod tests {
         }
     }
 
+    fn base_policy() -> Policy<'static> {
+        Policy {
+            tags: "v*",
+            environment: None,
+        }
+    }
+
     fn run(status: &str) -> crate::github::Run {
         serde_json::from_value(json!({
             "id":42, "status":status, "html_url":"https://github.com/o/r/actions/runs/42",
@@ -284,10 +348,116 @@ mod tests {
     }
 
     #[test]
+    fn solo_protects_history_and_custom_tags_without_ci_or_prs() {
+        let mock = Mock::default();
+        let policy = Policy {
+            tags: "release/*",
+            environment: None,
+        };
+        super::configure(&mock, policy, None, &[], false, true).unwrap();
+        let state = mock.0.borrow();
+        assert_eq!(state.writes, 3);
+        for rule in &state.rules[..2] {
+            assert_eq!(
+                rule["conditions"]["ref_name"]["include"],
+                json!(["refs/tags/release/*"])
+            );
+        }
+        assert_eq!(
+            state.rules[2]["rules"],
+            json!([{"type":"deletion"},{"type":"non_fast_forward"}])
+        );
+        assert_eq!(
+            state.rules[2]["conditions"]["ref_name"]["include"],
+            json!(["~DEFAULT_BRANCH"])
+        );
+    }
+
+    fn rust(mock: &Mock, apply: bool) -> Result<()> {
+        super::configure(mock, crate::policy::RUST, None, &[], false, apply)
+    }
+
+    #[test]
+    fn rust_preset_handles_missing_and_unrestricted_environments() {
+        for env in [
+            None,
+            Some(json!({"name":"crates-io","protection_rules":[],"deployment_branch_policy":null})),
+        ] {
+            let mock = Mock::default();
+            mock.0.borrow_mut().environment = env;
+            rust(&mock, false).unwrap();
+            assert_eq!(mock.0.borrow().writes, 0);
+            rust(&mock, true).unwrap();
+            assert_eq!(mock.0.borrow().writes, 5);
+            assert_eq!(
+                mock.0.borrow().policies,
+                [json!({"name":"v*", "type":"tag"})]
+            );
+            assert!(crate::trust::tags_only(&mock).unwrap());
+            rust(&mock, true).unwrap();
+            assert_eq!(mock.0.borrow().writes, 5);
+        }
+    }
+
+    #[test]
+    fn verify_and_resume_interrupted_environment_creation() {
+        let mock = Mock::default();
+        mock.0.borrow_mut().ignore_policy = true;
+        assert!(
+            rust(&mock, true)
+                .unwrap_err()
+                .to_string()
+                .contains("verify deployment")
+        );
+        assert_eq!(mock.0.borrow().writes, 5);
+        mock.0.borrow_mut().ignore_policy = false;
+        rust(&mock, true).unwrap();
+        assert_eq!(mock.0.borrow().writes, 6);
+    }
+
+    #[test]
+    fn conflicting_deployment_rules_prevent_even_ruleset_writes() {
+        let mock = Mock::default();
+        for env in [
+            json!({"name":"crates-io","deployment_branch_policy":null,"protection_rules":[{"type":"required_reviewers"}]}),
+            json!({"name":"crates-io","deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}),
+            json!({"name":"crates-io","deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}),
+        ] {
+            mock.0.borrow_mut().environment = Some(env);
+            for policies in [
+                vec![json!({"type":"branch", "name":"v*"})],
+                vec![json!({"type":"tag", "name":"*"})],
+                vec![
+                    json!({"type":"tag", "name":"v*"}),
+                    json!({"type":"branch", "name":"main"}),
+                ],
+            ] {
+                mock.0.borrow_mut().policies = policies;
+                assert!(!crate::trust::tags_only(&mock).unwrap());
+                assert!(
+                    rust(&mock, true)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("conflicting protections")
+                );
+                assert_eq!(mock.0.borrow().writes, 0);
+            }
+        }
+    }
+
+    #[test]
     fn incomplete_runs_cannot_supply_required_checks() {
         let mock = Mock::default();
         for apply in [false, true] {
-            let err = super::configure(&mock, &run("queued"), &[], false, apply).unwrap_err();
+            let err = super::configure(
+                &mock,
+                base_policy(),
+                Some(&run("queued")),
+                &[],
+                false,
+                apply,
+            )
+            .unwrap_err();
             assert!(err.to_string().contains("wait for all CI jobs"));
         }
         assert_eq!(mock.0.borrow().writes, 0);
@@ -298,7 +468,14 @@ mod tests {
             .iter()
             .map(|name| (*name).to_owned())
             .collect::<Vec<_>>();
-        super::configure(mock, &run("completed"), &checks, actions_prs, apply)
+        super::configure(
+            mock,
+            base_policy(),
+            Some(&run("completed")),
+            &checks,
+            actions_prs,
+            apply,
+        )
     }
 
     #[test]

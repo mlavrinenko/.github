@@ -2,8 +2,8 @@
 
 ## Before enabling publication
 
-1. Review the pinned shared revision and the caller's release code. Require trusted changes to the default branch and `.github/workflows`. Create a tag ruleset for `v*` to restrict creation to maintainers and prevent updates and deletion. Enable immutable releases where available. Do not move an existing tag.
-2. Create the caller's `crates-io` environment. In Settings → Environments, allow only selected **tags** matching `v*`, not branches. Add approvals if appropriate. Environment protections and attestations depend on plan and visibility. This workflow deliberately skips private repositories and forks.
+1. Review the pinned shared revision and the caller's release code. Require trusted changes to the default branch and `.github/workflows`. Enable immutable releases where available. Do not move an existing tag.
+2. Preview `gh mt protect OWNER/REPO --preset rust` and repeat with `--apply` to create the rulesets and restrict `crates-io` to `v*` tags. For manual setup, limit tag creation to admins, block tag updates and deletion, and select only `v*` tags under Settings → Environments. Add approvals if appropriate. Environment protections and attestations depend on plan and visibility. This workflow deliberately skips private repositories and forks.
 3. For an **unpublished crate only**, set a short-lived publish-new token interactively with `gh secret set CARGO_REGISTRY_TOKEN --env crates-io`. Never store a personal or Trusted Publishing management credential in Actions. The deployment job selects the environment itself, not the caller's `uses` job.
 4. For an **existing crate**, configure [Trusted Publishing](https://crates.io/docs/trusted-publishing) first. Use the caller's owner, repository, **caller filename** `release.yml` and environment `crates-io`, one entry per crate. Existing crates require OIDC; a failed exchange never falls back to a stored token. The project needs a linked GitHub account and appropriate crate ownership to configure this.
 

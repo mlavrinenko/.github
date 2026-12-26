@@ -1,6 +1,17 @@
-use crate::{Api, Github, Repository, trust, workflows};
+use crate::{
+    Api, Github, Repository, environment,
+    policy::{self, Policy},
+    workflows,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
+
+#[derive(Serialize)]
+struct Deployment {
+    environment: String,
+    tags: String,
+    tags_only: bool,
+}
 
 #[derive(Serialize)]
 struct Audit {
@@ -18,6 +29,8 @@ struct Audit {
     actions_prs: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     crates_tags_only: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deployment: Option<Deployment>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unavailable: Vec<String>,
 }
@@ -28,7 +41,7 @@ fn optional<T>(result: Result<T>, unavailable: &mut Vec<String>) -> Option<T> {
     result.map_err(|e| unavailable.push(format!("{e:#}"))).ok()
 }
 
-fn inspect(api: &impl Api, repo: Repository, crates: bool) -> Result<Audit> {
+fn inspect(api: &impl Api, repo: Repository, policy: Policy<'_>) -> Result<Audit> {
     let branch = repo.branch(api)?;
     let workflows = workflows(api)?;
     let mut unavailable = vec![];
@@ -62,6 +75,14 @@ fn inspect(api: &impl Api, repo: Repository, crates: bool) -> Result<Audit> {
         }),
         &mut unavailable,
     );
+    let deployment = match policy.environment {
+        Some(name) => Some(Deployment {
+            environment: name.to_owned(),
+            tags: policy.tags.to_owned(),
+            tags_only: environment::tags_only(api, name, policy.tags)?,
+        }),
+        None => None,
+    };
     Ok(Audit {
         repository: repo.full_name,
         private: repo.private,
@@ -77,7 +98,11 @@ fn inspect(api: &impl Api, repo: Repository, crates: bool) -> Result<Audit> {
             .as_ref()
             .map(|r| r.conclusion.as_ref().unwrap_or(&r.status).clone()),
         ci_url: run.map(|r| r.html_url),
-        crates_tags_only: crates.then(|| trust::tags_only(api)).transpose()?,
+        crates_tags_only: deployment
+            .as_ref()
+            .filter(|_| policy == policy::RUST)
+            .map(|d| d.tags_only),
+        deployment,
         unavailable,
     })
 }
@@ -112,8 +137,11 @@ impl Audit {
             self.protected
         );
         println!("  Workflows: {}", self.workflows.join(", "));
-        if let Some(tags_only) = self.crates_tags_only {
-            println!("  crates-io restricted to v* tags: {tags_only}");
+        if let Some(d) = &self.deployment {
+            println!(
+                "  {} restricted to {} tags: {}",
+                d.environment, d.tags, d.tags_only
+            );
         }
         for reason in &self.unavailable {
             eprintln!("  Unavailable: {reason}");
@@ -121,10 +149,10 @@ impl Audit {
     }
 }
 
-pub(super) fn run(repositories: &[String], crates: bool, json: bool) -> Result<()> {
+pub(super) fn run(repositories: &[String], policy: Policy<'_>, json: bool) -> Result<()> {
     let mut reports = Vec::new();
     for input in repositories {
-        match Github::open(input).and_then(|(api, repo)| inspect(&api, repo, crates)) {
+        match Github::open(input).and_then(|(api, repo)| inspect(&api, repo, policy)) {
             Ok(report) => {
                 if !json {
                     report.print();
@@ -160,21 +188,45 @@ mod tests {
                     "/actions/workflows?per_page=100" => json!({"total_count":0,"workflows":[]}),
                     "/rulesets?per_page=100" => json!([]),
                     "/actions/permissions/workflow" => anyhow::bail!("forbidden"),
+                    "/environments?per_page=100" => json!({"total_count":1,"environments":[{
+                        "name":"pypi", "deployment_branch_policy":{"custom_branch_policies":true,"protected_branches":false}
+                    }]}),
+                    "/environments/pypi/deployment-branch-policies?per_page=100" => json!({
+                        "total_count":1, "branch_policies":[{"type":"tag","name":"release/*"}]
+                    }),
                     _ => panic!("unexpected call {path}"),
                 })
             }
         }
-        let repo = Repository {
+        let repo = || Repository {
             full_name: "owner/test".into(),
             private: false,
             fork: false,
             archived: false,
             default_branch: "main".into(),
         };
-        let report = serde_json::to_value(inspect(&Reader, repo, false).unwrap()).unwrap();
+        let report = serde_json::to_value(
+            inspect(
+                &Reader,
+                repo(),
+                policy::Options::default().resolve().unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         assert_eq!(report["protected"], false);
         assert_eq!(report["actions_prs"], Value::Null);
         assert_eq!(report["unavailable"], json!(["forbidden"]));
         assert!(report.get("crates_tags_only").is_none());
+        assert!(report.get("deployment").is_none());
+        let generic = Policy {
+            tags: "release/*",
+            environment: Some("pypi"),
+        };
+        let report = inspect(&Reader, repo(), generic).unwrap();
+        assert!(report.deployment.unwrap().tags_only);
+        assert_eq!(report.crates_tags_only, None);
+        let report = inspect(&Reader, repo(), policy::RUST).unwrap();
+        assert_eq!(report.crates_tags_only, Some(false));
     }
 }

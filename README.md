@@ -4,7 +4,7 @@ Use small callers in each project. Keep `just check`, application-specific smoke
 
 ## Adopt
 
-Use GitHub.com and a public repository for releases. Replace the illustrative `v2.1.0` references below with the **full reviewed commit SHA**, retaining a version comment for Dependabot. Resolve a lightweight tag with `gh api repos/mlavrinenko/.github/commits/v2.1.0 --jq .sha`. The reusable workflows check out their helper actions at `job.workflow_sha`, not the caller's revision or this repository's moving default branch.
+Use GitHub.com and a public repository for releases. Replace the illustrative `v2.2.0` references below with the **full reviewed commit SHA**, retaining a version comment for Dependabot. Resolve a lightweight tag with `gh api repos/mlavrinenko/.github/commits/v2.2.0 --jq .sha`. The reusable workflows check out their helper actions at `job.workflow_sha`, not the caller's revision or this repository's moving default branch.
 
 `.github/workflows/ci.yml` (keep this filename; the release gate queries it):
 
@@ -20,7 +20,7 @@ permissions:
   contents: read
 jobs:
   check:
-    uses: mlavrinenko/.github/.github/workflows/rust-check.yml@v2.1.0
+    uses: mlavrinenko/.github/.github/workflows/rust-check.yml@v2.2.0
 ```
 
 `.github/workflows/release.yml` (keep this filename stable for Trusted Publishing):
@@ -35,7 +35,7 @@ permissions:
   contents: read
 jobs:
   release:
-    uses: mlavrinenko/.github/.github/workflows/rust-release.yml@v2.1.0
+    uses: mlavrinenko/.github/.github/workflows/rust-release.yml@v2.2.0
     permissions:
       actions: read
       contents: write
@@ -80,7 +80,7 @@ permissions:
   contents: read
 jobs:
   publish:
-    uses: mlavrinenko/.github/.github/workflows/nix-cache.yml@v2.1.0
+    uses: mlavrinenko/.github/.github/workflows/nix-cache.yml@v2.2.0
     with:
       packages: default full  # omit for just default
       cache: my-cache         # omit to use the GitHub owner name
@@ -99,5 +99,5 @@ Python 3.12+, Rust and `actionlint` are enough. There are no Python dependencies
 [gh-maintainer](tools/gh-maintainer/README.md) · GitHub audits, branch and tag protection, CI-gated release tags, crates.io trust.
 
 ```sh
-nix run github:mlavrinenko/.github/v2.1.0 -- audit owner/tool owner/library
+nix run github:mlavrinenko/.github/v2.2.0 -- audit owner/tool owner/library
 ```
