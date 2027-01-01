@@ -7,6 +7,10 @@ on:
         description: Validated project JSON from rust-metadata
         type: string
         required: true
+      test-targets:
+        description: Optional Cargo test target selectors, e.g. --lib --bins --test=smoke
+        type: string
+        default: ''
       toolchain:
         type: string
         required: true
@@ -49,6 +53,7 @@ jobs:
         working-directory: project
         env:
           PROJECT: ${{ inputs.project }}
+          TEST_TARGETS: ${{ inputs.test-targets }}
       - if: inputs.archive
         uses: ./infra/actions/rust-package
         with:

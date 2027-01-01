@@ -4,7 +4,7 @@ Use small callers in each project. Keep `just check`, application-specific smoke
 
 ## Adopt
 
-Use GitHub.com and a public repository for releases. Replace the illustrative `v2.2.0` references below with the **full reviewed commit SHA**, retaining a version comment for Dependabot. Resolve a lightweight tag with `gh api repos/mlavrinenko/.github/commits/v2.2.0 --jq .sha`. The reusable workflows check out their helper actions at `job.workflow_sha`, not the caller's revision or this repository's moving default branch.
+Use GitHub.com and a public repository for releases. Replace the illustrative `v2.3.0` references below with the **full reviewed commit SHA**, retaining a version comment for Dependabot. Resolve a lightweight tag with `gh api repos/mlavrinenko/.github/commits/v2.3.0 --jq .sha`. The reusable workflows check out their helper actions at `job.workflow_sha`, not the caller's revision or this repository's moving default branch.
 
 `.github/workflows/ci.yml` (keep this filename; the release gate queries it):
 
@@ -20,7 +20,7 @@ permissions:
   contents: read
 jobs:
   check:
-    uses: mlavrinenko/.github/.github/workflows/rust-check.yml@v2.2.0
+    uses: mlavrinenko/.github/.github/workflows/rust-check.yml@v2.3.0
 ```
 
 `.github/workflows/release.yml` (keep this filename stable for Trusted Publishing):
@@ -35,7 +35,7 @@ permissions:
   contents: read
 jobs:
   release:
-    uses: mlavrinenko/.github/.github/workflows/rust-release.yml@v2.2.0
+    uses: mlavrinenko/.github/.github/workflows/rust-release.yml@v2.3.0
     permissions:
       actions: read
       contents: write
@@ -60,9 +60,13 @@ Use the same profile, package selection, targets and toolchain in both workflows
 | `cli` (default) | One package and one binary | Crate, native archives, checksums and provenance |
 | `library` | One package, no binary | Crate only; no draft or GitHub release |
 | `workspace` | Explicit space-separated `packages` with one version, at most one binary | Ordered crates, plus archives if a binary exists |
+| `binary` | Exactly one binary across all workspace members or an explicit `packages` subset | Native archives, checksums and provenance only; no crates.io |
+
+For a CLI distributed only through GitHub Releases, set `profile: binary` under `with:` in **both** callers. The tag must match the binary package's version, not its dependencies' versions. Unpublished members (`publish = false`), path-only dependencies and mixed versions are fine. No `cargo package`, registry credentials or `crates-io` environment are needed. Keep the release permissions above for the CI gate and attestations.
 
 - Native defaults: Linux GNU and macOS on x86_64 and aarch64, Windows MSVC x86_64. Libraries default to Linux x86_64. Limit `targets` to a space-separated subset of [host triples](scripts/project.py). Custom musl, multiple binaries and feature flavours need separate build orchestration.
 - `toolchain` defaults to `1.99.1`; set an exact version for reproducible packaging. CI also checks all selected targets on the greatest declared MSRV of the selected packages. `nix: true` runs the caller's `just audit` and `just check` via `nix develop`; scheduled runs only audit. For projects without that contract, set `nix: false` on checks and omit the schedule.
+- Checks run `cargo test --locked` for the selection on every native host. When some tests need the Nix shell, pass e.g. `test-targets: --lib --bins --test=smoke` only to `rust-check.yml`. Use space-separated Cargo target selectors with `=` for names, not shell commands. This does not narrow MSRV checks or `just check`.
 - Release `assets` is one path per line (default `README.md` and `LICENSE`). Supply all required license files. Archives are extracted before upload. The binary must accept `--version`; optional `smoke` is a second invocation with POSIX-quoted arguments from the extracted directory, not shell code.
 - Libraries can reuse the same caller with `profile: library`; retain the release caller's permission ceiling because the reusable workflow declares optional archive jobs. Individual jobs receive narrower permissions.
 
@@ -80,7 +84,7 @@ permissions:
   contents: read
 jobs:
   publish:
-    uses: mlavrinenko/.github/.github/workflows/nix-cache.yml@v2.2.0
+    uses: mlavrinenko/.github/.github/workflows/nix-cache.yml@v2.3.0
     with:
       packages: default full  # omit for just default
       cache: my-cache         # omit to use the GitHub owner name
@@ -92,12 +96,12 @@ The hosted Linux runner checks out the **caller**, reads the public cache, and p
 
 ## Development
 
-Python 3.12+, Rust and `actionlint` are enough. There are no Python dependencies. Run `python3 -B -m unittest discover -s tests -v`. The [CI workflow](.github/workflows/ci.yml) also lints workflows and tests real CLI, library and workspace fixtures, without registry writes. The actionlint 1.7.12 exception is limited to the two new GitHub job context properties. Protect version tags and publish new versions instead of rewriting existing tags.
+Python 3.12+, Rust and `actionlint` are enough. There are no Python dependencies. Run `python3 -B -m unittest discover -s tests -v`. The [CI workflow](.github/workflows/ci.yml) also lints workflows and tests real CLI, library, workspace and binary-only fixtures, without registry writes. The actionlint 1.7.12 exception is limited to the two new GitHub job context properties. Protect version tags and publish new versions instead of rewriting existing tags.
 
 ## Maintainer tooling
 
 [gh-maintainer](tools/gh-maintainer/README.md) · GitHub audits, branch and tag protection, CI-gated release tags, crates.io trust.
 
 ```sh
-nix run github:mlavrinenko/.github/v2.2.0 -- audit owner/tool owner/library
+nix run github:mlavrinenko/.github/v2.3.0 -- audit owner/tool owner/library
 ```

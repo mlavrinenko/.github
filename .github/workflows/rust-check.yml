@@ -12,6 +12,10 @@ on:
       targets:
         type: string
         default: ''
+      test-targets:
+        description: Optional Cargo test target selectors, e.g. --lib --bins --test=smoke
+        type: string
+        default: ''
       toolchain:
         type: string
         default: '1.99.1'
@@ -89,4 +93,5 @@ jobs:
     uses: ./.github/workflows/rust-build.yml
     with:
       project: ${{ needs.package.outputs.project }}
+      test-targets: ${{ inputs.test-targets }}
       toolchain: ${{ inputs.toolchain }}

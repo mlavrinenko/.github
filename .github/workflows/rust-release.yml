@@ -115,7 +115,7 @@ jobs:
   crates:
     needs: [verify, draft]
     if: >-
-      !cancelled() && needs.verify.result == 'success' &&
+      !cancelled() && inputs.profile != 'binary' && needs.verify.result == 'success' &&
       (needs.draft.result == 'success' ||
        (needs.draft.result == 'skipped' && fromJSON(needs.verify.outputs.project).binary == ''))
     environment: crates-io
@@ -149,6 +149,10 @@ jobs:
 
   finalize:
     needs: [verify, draft, crates]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' && needs.draft.result == 'success' &&
+      ((inputs.profile == 'binary' && needs.crates.result == 'skipped') ||
+       (inputs.profile != 'binary' && needs.crates.result == 'success'))
     permissions:
       contents: write
     runs-on: ubuntu-24.04

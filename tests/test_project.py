@@ -1,5 +1,6 @@
 """Offline stdlib tests for the shared release scripts."""
 
+import copy
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent / 'scripts'
@@ -76,6 +78,42 @@ class ScriptTests(unittest.TestCase):
         for name, profile in [('library', 'cli'), ('cli', 'library'), ('workspace', 'cli')]:
             with self.subTest(profile=profile), self.assertRaises(ValueError):
                 project.plan(self.meta[name], profile)
+
+    def test_binary_uses_executable_version_without_packaging(self):
+        ws = copy.deepcopy(self.meta['workspace'])
+        app, core = sorted(ws['packages'], key=lambda p: p['name'])
+        app['publish'] = core['publish'] = []
+        core.update(version='0.8.0', rust_version='1.92')
+        plan = project.plan(ws, 'binary', tag='v0.1.0')
+        self.assertEqual((plan['version'], plan['msrv'], plan['binary']), ('0.1.0', '1.92', 'fixture-app'))
+        self.assertEqual(plan['packages'], ['fixture-core', 'fixture-app'])
+        with mock.patch.object(subprocess, 'run') as run:
+            self.assertEqual(project.verify(plan, None), {})
+            run.assert_not_called()
+        with self.assertRaisesRegex(ValueError, 'Expected tag v0.1.0'):
+            project.plan(ws, 'binary', tag='v0.8.0')
+        with self.assertRaisesRegex(ValueError, 'Not publishable'):
+            project.plan(ws, 'workspace', 'fixture-app', tag='v0.1.0')
+        with self.assertRaisesRegex(ValueError, 'same release version'):
+            project.plan(ws, 'workspace', 'fixture-app fixture-core')
+
+    def test_binary_requires_exactly_one_selected_executable(self):
+        ws = copy.deepcopy(self.meta['workspace'])
+        with self.assertRaisesRegex(ValueError, 'requires one binary'):
+            project.plan(ws, 'binary', 'fixture-core')
+        core = next(p for p in ws['packages'] if p['name'] == 'fixture-core')
+        core['targets'].append({'name': 'tool', 'kind': ['bin']})
+        with self.assertRaisesRegex(ValueError, 'requires one binary'):
+            project.plan(ws, 'binary')
+        self.assertEqual(project.plan(ws, 'binary', 'fixture-app')['binary'], 'fixture-app')
+
+    def test_native_target_selection(self):
+        self.assertEqual(project.native_targets(''), [])
+        self.assertEqual(project.native_targets('--lib --bins --test=smoke'),
+                         ['--lib', '--bins', '--test=smoke'])
+        for arg in ('--config=cfg', '--', '--test=', '--test=../other', '-p', '--workspace'):
+            with self.subTest(arg=arg), self.assertRaises(ValueError):
+                project.native_targets(arg)
 
     def test_package_real_fixture_offline(self):
         with scratch() as tmp:

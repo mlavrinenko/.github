@@ -1,8 +1,8 @@
 name: Rust metadata and package verification
-description: Select a version-aligned Cargo release and verify the actual distributable crates
+description: Select a Cargo release and verify any distributable crates
 inputs:
   profile:
-    description: cli, library or workspace
+    description: cli, library, workspace or binary
     required: true
   packages:
     description: Explicit workspace members, space separated
@@ -11,7 +11,7 @@ inputs:
     description: Native Rust triples, space separated
     default: ''
   tag:
-    description: When set, require v plus the package version
+    description: When set, require v plus the release version
     default: ''
 outputs:
   project:

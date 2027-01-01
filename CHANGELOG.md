@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.3.0]
+
+- Set `profile: binary` on Rust checks and releases to ship one native executable without packaging or publishing crates. Mixed-version workspaces and private path dependencies are supported. The binary package sets the tag version.
+- Use `test-targets` to select portable Cargo tests for the native matrix without narrowing MSRV or Nix checks.
+
 ## [2.2.0]
 
 - `gh mt protect` now allows direct pushes by default. Use `--require-pr` for the previous PR and CI requirements. Existing rulesets are never removed.

@@ -53,6 +53,7 @@ jobs:
           - {os: windows-2025, profile: cli, target: x86_64-pc-windows-msvc}
           - {os: ubuntu-24.04, profile: library, target: x86_64-unknown-linux-gnu}
           - {os: ubuntu-24.04, profile: workspace, target: x86_64-unknown-linux-gnu}
+          - {os: ubuntu-24.04-arm, profile: binary, target: aarch64-unknown-linux-gnu}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,7 +65,7 @@ jobs:
       - run: cp -R "infra/tests/fixtures/$PROFILE" project
         shell: bash
         env:
-          PROFILE: ${{ matrix.profile }}
+          PROFILE: ${{ matrix.profile == 'binary' && 'workspace' || matrix.profile }}
       - uses: ./infra/actions/rust-toolchain
         with:
           version: '1.99.1'
@@ -79,6 +80,15 @@ jobs:
         working-directory: project
         env:
           PROJECT: ${{ steps.plan.outputs.project }}
+          TEST_TARGETS: ${{ matrix.profile == 'binary' && '--lib --bins --test=smoke' || '' }}
+      - if: matrix.profile == 'binary'
+        uses: ./infra/actions/rust-package
+        with:
+          project: ${{ steps.plan.outputs.project }}
+          target: ${{ matrix.target }}
+          assets: |
+            LICENSE
+            README.md
       - if: matrix.profile == 'cli'
         uses: ./infra/actions/rust-package
         with:
